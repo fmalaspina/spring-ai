@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>AI Chat (Ollama GPT-4)</title>
+    <script src="https://unpkg.com/htmx.org@1.9.10"></script>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background: #181818;
+            color: #e0e0e0;
+        }
+        #chatbox {
+            width: 100%;
+            max-width: 600px;
+            margin: 40px auto;
+            background: #23272a;
+            border-radius: 8px;
+            box-shadow: 0 2px 8px #111;
+            padding: 24px;
+        }
+        .message {
+            margin: 12px 0;
+            padding: 8px 12px;
+            border-radius: 6px;
+        }
+        .user {
+            color: #61dafb;
+            background: #20232a;
+            font-weight: bold;
+        }
+        .ai {
+            color: #e0e0e0;
+            background: #2c2f34;
+        }
+        #inputRow {
+            display: flex;
+            gap: 8px;
+        }
+        #messageInput {
+            flex: 1;
+            padding: 8px;
+            border-radius: 4px;
+            border: 1px solid #444;
+            background: #181818;
+            color: #e0e0e0;
+        }
+        #messageInput::placeholder {
+            color: #888;
+        }
+        #sendBtn {
+            padding: 8px 16px;
+            border-radius: 4px;
+            border: none;
+            background: #61dafb;
+            color: #181818;
+            cursor: pointer;
+            font-weight: bold;
+        }
+        #sendBtn:disabled {
+            background: #444;
+            color: #888;
+        }
+    </style>
+</head>
+<body>
+    <div id="chatbox">
+        <h2>Chat with OpenAI</h2>
+        <div id="messages"></div>
+        <form id="chatForm" onsubmit="sendStreamMessage(event); addUserMessage(); return false;">
+            <div id="inputRow">
+                <input type="text" id="messageInput" name="message" placeholder="Type your message..." required autocomplete="off" />
+                <button id="sendBtn" type="submit">Send</button>
+            </div>
+        </form>
+        <div id="aiTyping" style="display:none; color:#61dafb; margin-top:10px; font-style:italic;">AI is typing<span id="dots">...</span></div>
+    </div>
+    <script>
+        function addUserMessage() {
+            var input = document.getElementById('messageInput');
+            var messages = document.getElementById('messages');
+            var text = input.value;
+            if (text.trim()) {
+                var div = document.createElement('div');
+                div.className = 'message user';
+                div.textContent = 'You: ' + text;
+                messages.appendChild(div);
+                input.value = '';
+            }
+        }
+
+        // Animated dots logic
+        let dotsInterval;
+        function showTypingIndicator() {
+            const aiTyping = document.getElementById('aiTyping');
+            const dots = document.getElementById('dots');
+            aiTyping.style.display = 'inline';
+            let count = 0;
+            dotsInterval = setInterval(() => {
+                count = (count + 1) % 4;
+                dots.textContent = '.'.repeat(count || 3);
+            }, 500);
+        }
+        function hideTypingIndicator() {
+            const aiTyping = document.getElementById('aiTyping');
+            aiTyping.style.display = 'none';
+            clearInterval(dotsInterval);
+            document.getElementById('dots').textContent = '...';
+        }
+
+        function sendStreamMessage(event) {
+            event.preventDefault();
+            var input = document.getElementById('messageInput');
+            var messages = document.getElementById('messages');
+            var message = input.value;
+            if (!message.trim()) return;
+
+            showTypingIndicator();
+
+            // Create AI message container that will be updated as chunks arrive
+            var aiMsg = document.createElement('div');
+            aiMsg.className = 'message ai';
+            aiMsg.textContent = 'AI: ';
+            messages.appendChild(aiMsg);
+            
+            let fullResponse = '';
+            let firstChunk = true;
+
+            fetch('/ai/generateStream?message=' + encodeURIComponent(message))
+                .then(response => {
+                    const reader = response.body.getReader();
+                    const decoder = new TextDecoder();
+                    let buffer = '';
+                    
+                    function read() {
+                        return reader.read().then(({ done, value }) => {
+                            if (done) {
+                                if (buffer.trim()) processChunk(buffer);
+                                hideTypingIndicator();
+                                return;
+                            }
+                            buffer += decoder.decode(value, { stream: true });
+                            let lines = buffer.split('\n\n');
+                            buffer = lines.pop();
+                            lines.forEach(processChunk);
+                            return read();
+                        });
+                    }
+                    
+                    function processChunk(chunk) {
+                        if (!chunk.trim()) return;
+                        
+                        if (firstChunk) {
+                            hideTypingIndicator();
+                            firstChunk = false;
+                        }
+                        
+                        console.log('Raw chunk:', chunk);
+                        
+                        // Handle Spring Boot Server-Sent Events format
+                        if (chunk.startsWith('data:')) {
+                            chunk = chunk.substring(5).trim();
+                        }
+                        
+                        // Now the backend returns plain text, so just append it
+                        if (chunk.trim()) {
+                            fullResponse += chunk;
+                            aiMsg.textContent = 'AI: ' + fullResponse;
+                        }
+                    }
+                    return read();
+                })
+                .catch(error => {
+                    console.error('Stream error:', error);
+                    hideTypingIndicator();
+                    aiMsg.textContent = 'AI: Error: ' + error.message;
+                });
+        }
+    </script>
+</body>
+</html>
